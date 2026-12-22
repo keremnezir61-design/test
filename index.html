@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Veli Randevu</title>
+<style>
+:root{--bg:#eef3f1;--card:#fff;--ink:#17322c;--line:#b9ccc5;--main:#1f6f5c;--on:#fff;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#10201c;--card:#19302a;--ink:#e6f0ed;--line:#3b574f;--main:#6fc7ae;--on:#0d201b;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:60rem;margin:auto;padding:1rem}
+input,select,button{width:100%;margin-top:.5rem;font:inherit;padding:.65rem;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+button{background:var(--main);color:var(--on);cursor:pointer}
+article{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.8rem;margin-top:.8rem;overflow-wrap:anywhere}
+.iki{display:flex;gap:.5rem}
+#durum{font-weight:600}
+.kaydir{overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:var(--card)}
+th,td{border:1px solid var(--line);padding:.4rem;text-align:left;white-space:nowrap}
+td button{width:auto;margin:0 .25rem 0 0}
+</style>
+</head>
+<body>
+<main>
+<h1>Veli randevu sistemi</h1>
+<p id="durum" role="status"></p>
+<div id="ekran"></div>
+</main>
+<script>
+// Apps Script /exec adresini tırnakların arasına yapıştırın
+const API_URL = "";
+
+const ekran = document.getElementById("ekran");
+const yaz = m => document.getElementById("durum").textContent = m;
+let anahtar = "", mesgul = false;
+
+function el(tur, ozellik = {}, ust = ekran){
+  const e = Object.assign(document.createElement(tur), ozellik);
+  ust.append(e); return e;
+}
+const alan = (ad, type = "text", ust) => el("input", {placeholder: ad, ariaLabel: ad, type}, ust);
+const secim = (secenekler, ust) => {
+  const s = el("select", {}, ust);
+  secenekler.forEach(([deger, yazi]) => s.add(new Option(yazi, deger)));
+  return s;
+};
+const dugme = (yazi, onclick, ust) => el("button", {textContent: yazi, onclick}, ust);
+
+async function api(veri){
+  if(!API_URL){ yaz("Kurulum eksik: index.html içindeki API_URL boş."); return; }
+  if(mesgul) return;
+  mesgul = true; yaz("Bekleyin…");
+  try{
+    const r = await fetch(API_URL, {method:"POST", body: JSON.stringify({anahtar, ...veri})});
+    const s = await r.json();
+    yaz(s.hata || s.mesaj || "");
+    if(s.hata && s.hata.startsWith("Oturum")) girisEkrani();
+    return s.hata ? null : s;
+  }catch(e){ yaz("Bağlantı kurulamadı. API adresini ve dağıtım ayarını kontrol edin."); }
+  finally{ mesgul = false; }
+}
+async function gonder(veri){ const s = await api(veri); if(s) panel(s); }
+
+function tabloCiz(basliklar, satirlar){
+  const t = el("table", {}, el("div", {className:"kaydir"}));
+  const bas = el("tr", {}, t);
+  basliklar.forEach(b => el("th", {textContent:b}, bas));
+  return satirlar.map(hucreler => {
+    const tr = el("tr", {}, t);
+    hucreler.forEach(h => el("td", {textContent:h}, tr));
+    return tr;
+  });
+}
+
+function girisEkrani(){
+  anahtar = ""; ekran.innerHTML = "";
+  const k = alan("Kullanıcı adı"), s = alan("Şifre", "password");
+  dugme("Giriş yap", async () => {
+    const c = await api({is:"giris", kullanici:k.value, sifre:s.value});
+    if(c){ anahtar = c.anahtar; gonder({is:"veri"}); }
+  });
+  el("h2", {textContent:"Yeni kayıt"});
+  const rol = secim([["veli","Veli"],["ogretmen","Öğretmen"]]);
+  const ad = alan("Ad soyad"), bilgi = alan("Öğrenci adı, sınıfı ve telefon");
+  rol.onchange = () => bilgi.placeholder = bilgi.ariaLabel = rol.value === "veli" ? "Öğrenci adı, sınıfı ve telefon" : "Branş";
+  const yk = alan("Kullanıcı adı seçin"), ys = alan("Şifre (en az 8 karakter)", "password");
+  dugme("Kayıt ol", () => api({is:"kayit", rol:rol.value, ad:ad.value, bilgi:bilgi.value, kullanici:yk.value, sifre:ys.value}));
+}
+
+function panel(v){
+  ekran.innerHTML = "";
+  el("p", {textContent: "Hoş geldiniz, " + v.ad});
+  const ust = el("div", {className:"iki"});
+  dugme("Yenile", () => gonder({is:"veri"}), ust);
+  dugme("Çıkış", () => { yaz(""); girisEkrani(); }, ust);
+
+  if(v.rol === "admin"){
+    el("h2", {textContent:"Hesaplar"});
+    const hesaplar = v.kullanicilar.sort((a,b) => (b.durum === "Bekliyor") - (a.durum === "Bekliyor"));
+    tabloCiz(["Ad","Rol","Kullanıcı","Bilgi","Durum","İşlem"],
+      hesaplar.map(k => [k.ad, k.rol, k.kullanici, k.bilgi, k.durum])).forEach((tr, i) => {
+      const td = el("td", {}, tr), hedef = hesaplar[i].kullanici;
+      dugme("Onayla", () => gonder({is:"onay", hedef, durum:"Onaylı"}), td);
+      dugme("Reddet", () => gonder({is:"onay", hedef, durum:"Reddedildi"}), td);
+    });
+  }
+
+  if(v.rol === "veli"){
+    el("h2", {textContent:"Randevu al"});
+    if(!v.ogretmenler.length) el("p", {textContent:"Henüz onaylı öğretmen yok."});
+    else{
+      const o = secim(v.ogretmenler.map(x => [x.kullanici, `${x.ad} (${x.bilgi})`]));
+      const t = alan("Tarih", "date"), s = secim(v.saatler.map(x => [x, x]));
+      dugme("Randevu iste", () => gonder({is:"randevu", ogretmen:o.value, tarih:t.value, saat:s.value}));
+    }
+  }
+
+  el("h2", {textContent:"Randevular"});
+  if(!v.randevular.length) el("p", {textContent:"Henüz randevu yok."});
+  if(v.rol === "admin"){
+    tabloCiz(["Tarih","Saat","Veli","Öğrenci / Tel","Öğretmen","Durum","Mazeret"],
+      v.randevular.reverse().map(r => [r.tarih, r.saat, r.veli, r.bilgi, r.ogretmen, r.durum, r.mazeret]));
+    return;
+  }
+  v.randevular.reverse().forEach(r => {
+    const a = el("article");
+    el("strong", {textContent: `${r.tarih} ${r.saat} - ${r.durum}`}, a);
+    el("div", {textContent: `Veli: ${r.veli} (${r.bilgi})`}, a);
+    el("div", {textContent: "Öğretmen: " + r.ogretmen}, a);
+    if(r.mazeret) el("div", {textContent: "Mazeret: " + r.mazeret}, a);
+    if(v.rol === "ogretmen" && r.durum === "Bekliyor"){
+      const m = alan("Mazeret (reddederken zorunlu)", "text", a);
+      const d = el("div", {className:"iki"}, a);
+      dugme("Kabul et", () => gonder({is:"cevap", no:r.no, durum:"Kabul", mazeret:m.value}), d);
+      dugme("Reddet", () => gonder({is:"cevap", no:r.no, durum:"Reddedildi", mazeret:m.value}), d);
+    }
+  });
+}
+girisEkrani();
+</script>
+</body>
+</html>
